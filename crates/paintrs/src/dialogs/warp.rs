@@ -941,7 +941,7 @@ mod tests {
             "menu.layers.puppetWarp",
             "menu.layers.perspectiveWarp",
         ];
-        let shown = entries(layers, &AppWorkspace::default());
+        let shown = entries(layers, &AppWorkspace::default(), false);
         let at = shown
             .iter()
             .position(|e| *e == MenuEntry::Action(ids[0]))

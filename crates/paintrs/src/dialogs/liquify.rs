@@ -694,7 +694,8 @@ mod tests {
         let effects = ITEMS.iter().position(|i| *i == "menu.effects").unwrap();
         assert!(distort_has_liquify(&entries(
             effects,
-            &AppWorkspace::default()
+            &AppWorkspace::default(),
+            false
         )));
     }
 

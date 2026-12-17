@@ -9,6 +9,7 @@
 use egui::{Painter, Pos2, Rect, Ui, Vec2};
 use pdn_core::action;
 use pdn_core::app::{AppWorkspace, MeasurementUnit};
+use pdn_core::effect::dotnet;
 
 use crate::kit::button;
 use crate::kit::menu::{MenuEntry, compare_names};
@@ -142,8 +143,13 @@ fn sorted(app: &AppWorkspace, ids: impl Iterator<Item = &'static str>) -> Vec<&'
     ids
 }
 
-/// The entries each `*Menu` constructor (or `open()`) builds, including registered plugins.
-pub fn entries(index: usize, app: &AppWorkspace) -> Vec<MenuEntry> {
+/// The setting that keeps installed plug-ins' effects in Effects ▸ Plugins. Off (and absent), they sit where Paint.NET
+/// puts them, among the built-in ones.
+pub(crate) const SEPARATE_PLUGINS: &str = "ui.separatePluginsMenu";
+
+/// The entries each `*Menu` constructor (or `open()`) builds, including registered plugins; `separate` is
+/// [`SEPARATE_PLUGINS`].
+pub fn entries(index: usize, app: &AppWorkspace, separate: bool) -> Vec<MenuEntry> {
     use MenuEntry::{Action as A, ActionNoIcon as NoIcon, Separator as S};
     match ITEMS[index] {
         "menu.file" => vec![
@@ -279,13 +285,24 @@ pub fn entries(index: usize, app: &AppWorkspace) -> Vec<MenuEntry> {
             entries
         }
         "menu.layers.adjustments" => {
-            adjustment_entries(app, pdn_core::effect::plugin_adjustments(true, true))
+            let plugins = pdn_core::effect::plugin_adjustments(true, true);
+            let entries = adjustment_entries(app, plugins);
+            if separate {
+                entries
+            } else {
+                merge_adjustments(app, entries, pdn_core::effect::menu_categories(true, true))
+            }
         }
-        "menu.effects" => effect_entries(
-            app,
-            pdn_core::effect::menu_categories(true, true),
-            pdn_core::effect::root_items(true, true),
-        ),
+        "menu.effects" => {
+            let categories = pdn_core::effect::menu_categories(true, true);
+            let roots = pdn_core::effect::root_items(true, true);
+            if separate {
+                effect_entries(app, categories, roots)
+            } else {
+                let (categories, roots) = merge_plugins(app, categories, roots);
+                effect_entries(app, categories, roots)
+            }
+        }
         _ => vec![],
     }
 }
@@ -305,16 +322,101 @@ pub(crate) fn adjustment_entries(app: &AppWorkspace, plugins: Vec<&'static str>)
     .collect()
 }
 
-/// Where installed plug-in effect `id` sits in the menus, as they show it: Effects, Plugins, the submenu it declares
-/// (if any) and its name (the Plugins page in Settings lists these under each plug-in).
-pub(crate) fn effect_menu_path(app: &AppWorkspace, id: &str) -> Vec<String> {
-    let mut parts = vec![
-        label("menu.effects"),
-        action::display_name(app, "effects.plugins.submenu"),
-    ];
-    if let Some(sub) = pdn_core::effect::dotnet::submenu_of(id) {
-        parts.push(action::display_name(app, sub));
+/// `entries` of the Adjustments menu with the installed plug-ins' adjustments sorted in, as Paint.NET lists them.
+fn merge_adjustments(
+    app: &AppWorkspace,
+    entries: Vec<MenuEntry>,
+    categories: Vec<(&'static str, Vec<&'static str>)>,
+) -> Vec<MenuEntry> {
+    let built_in = entries.into_iter().filter_map(|e| match e {
+        MenuEntry::Action(id) => Some(id),
+        _ => None,
+    });
+    let plugins = categories
+        .into_iter()
+        .filter(|(category, _)| *category == dotnet::CATEGORY)
+        .flat_map(|(_, ids)| ids)
+        .filter(|id| dotnet::is_adjustment(id))
+        .map(|id| registered(format!("menu.effects.{id}")));
+    sorted(app, built_in.chain(plugins))
+        .into_iter()
+        .map(MenuEntry::Action)
+        .collect()
+}
+
+/// The category whose submenu a plug-in's declared submenu `key` is: the built-in one of that name, in the interface's
+/// language or in English (which most plug-ins declare), else one of its own.
+fn merged_category(
+    app: &AppWorkspace,
+    key: &'static str,
+    categories: &[(&'static str, Vec<&'static str>)],
+) -> &'static str {
+    let name = action::display_name(app, key).to_lowercase();
+    categories
+        .iter()
+        .map(|(category, _)| *category)
+        .find(|category| {
+            let english = match *category {
+                "blurring" => "blurs",
+                other => other,
+            };
+            let shown = action::display_name(app, &format!("effects.{category}.submenu"));
+            shown.to_lowercase() == name || english == name
+        })
+        .unwrap_or_else(|| {
+            // `effect_entries` makes the action id of a category the same way.
+            key.strip_prefix("effects.")
+                .and_then(|k| k.strip_suffix(".submenu"))
+                .expect("a submenu action")
+        })
+}
+
+/// The Effects menu's categories and root items with the installed plug-ins' effects where Paint.NET puts them: in the
+/// submenu each declares, or directly under Effects when it declares none. Adjustments are left out
+/// ([`merge_adjustments`] lists those).
+#[allow(clippy::type_complexity)]
+fn merge_plugins(
+    app: &AppWorkspace,
+    mut categories: Vec<(&'static str, Vec<&'static str>)>,
+    mut roots: Vec<&'static str>,
+) -> (Vec<(&'static str, Vec<&'static str>)>, Vec<&'static str>) {
+    let Some(at) = categories.iter().position(|(c, _)| *c == dotnet::CATEGORY) else {
+        return (categories, roots);
+    };
+    let (_, plugins) = categories.remove(at);
+    for id in plugins.into_iter().filter(|id| !dotnet::is_adjustment(id)) {
+        let Some(key) = dotnet::submenu_of(id) else {
+            roots.push(id);
+            continue;
+        };
+        let category = merged_category(app, key, &categories);
+        match categories.iter_mut().find(|(c, _)| *c == category) {
+            Some((_, ids)) => ids.push(id),
+            None => categories.push((category, vec![id])),
+        }
     }
+    (categories, roots)
+}
+
+/// Where installed plug-in effect `id` sits in the menus, as they show it: Effects, Plugins when they are `separate`
+/// ([`SEPARATE_PLUGINS`]), the submenu it declares (if any) and its name; or Adjustments and its name (the Plugins page
+/// in Settings lists these under each plug-in).
+pub(crate) fn effect_menu_path(app: &AppWorkspace, id: &str, separate: bool) -> Vec<String> {
+    let mut parts = if !separate && dotnet::is_adjustment(id) {
+        vec![label("menu.layers.adjustments")]
+    } else {
+        let mut parts = vec![label("menu.effects")];
+        if separate {
+            parts.push(action::display_name(app, "effects.plugins.submenu"));
+        }
+        if let Some(sub) = dotnet::submenu_of(id) {
+            let built_in = pdn_core::effect::menu_categories(false, true);
+            let category = (!separate).then(|| merged_category(app, sub, &built_in));
+            let key = category.map(|c| format!("effects.{c}.submenu"));
+            parts.push(action::display_name(app, key.as_deref().unwrap_or(sub)));
+        }
+        parts
+    };
     parts.push(action::menu_label(app, &format!("menu.effects.{id}")));
     parts
 }
@@ -512,6 +614,7 @@ mod tests {
                 entries(
                     ITEMS.iter().position(|i| *i == "menu.effects").unwrap(),
                     app,
+                    false,
                 )
                 .into_iter()
                 .find_map(|e| match e {
@@ -546,6 +649,7 @@ mod tests {
             entries(
                 ITEMS.iter().position(|i| *i == "menu.effects").unwrap(),
                 app,
+                false,
             )
             .into_iter()
             .find_map(|e| match e {
@@ -865,7 +969,7 @@ mod tests {
         use crate::kit::menu::{Mark, mark};
         let edit = ITEMS.iter().position(|i| *i == "menu.edit").unwrap();
         let app = AppWorkspace::default();
-        let shown = entries(edit, &app);
+        let shown = entries(edit, &app, false);
         let redo = shown
             .iter()
             .position(|e| *e == MenuEntry::Action("menu.edit.redo"))
@@ -882,7 +986,7 @@ mod tests {
     #[test]
     fn batch_export_follows_save_all() {
         use crate::kit::menu::{Mark, extra_tooltip, mark};
-        let shown = entries(0, &AppWorkspace::default());
+        let shown = entries(0, &AppWorkspace::default(), false);
         let at = shown
             .iter()
             .position(|e| *e == MenuEntry::Action("menu.file.saveAll"))
@@ -955,13 +1059,91 @@ mod tests {
         remember_menu("Path.Test.Plain", "Plain", None);
         let app = AppWorkspace::default();
         assert_eq!(
-            effect_menu_path(&app, "Path.Test.Swirl"),
+            effect_menu_path(&app, "Path.Test.Swirl", true),
             ["Effects", "Plugins", "Distort", "Swirl"]
         );
         assert_eq!(
-            effect_menu_path(&app, "Path.Test.Plain"),
+            effect_menu_path(&app, "Path.Test.Plain", true),
             ["Effects", "Plugins", "Plain"]
         );
+    }
+
+    /// Merged, plug-ins' effects sit where Paint.NET puts them: in the built-in submenu of the name they declare, in one
+    /// of their own beside it, directly under Effects, or under Adjustments; nothing is left under Plugins.
+    #[test]
+    fn merged_plugin_effects_sit_among_the_built_in_ones() {
+        use pdn_core::effect::dotnet::{CATEGORY, remember_adjustment, remember_menu};
+        remember_menu("Merge.Test.Blur", "Merged Blur", Some("Blurs"));
+        remember_menu("Merge.Test.Center", "Center Both", Some("Object Align"));
+        remember_menu("Merge.Test.Left", "Left", Some("object align"));
+        remember_menu("Merge.Test.Root", "Merged Root", None);
+        remember_menu("Merge.Test.Curves", "Merged Curves", Some("Color"));
+        remember_adjustment("Merge.Test.Curves", true);
+        let app = AppWorkspace::default();
+        let mut categories = pdn_core::effect::menu_categories(false, false);
+        categories.push((
+            CATEGORY,
+            vec![
+                "Merge.Test.Blur",
+                "Merge.Test.Center",
+                "Merge.Test.Left",
+                "Merge.Test.Root",
+                "Merge.Test.Curves",
+            ],
+        ));
+        let (merged, roots) = merge_plugins(&app, categories.clone(), vec![]);
+        let menu = effect_entries(&app, merged, roots);
+        let within = |name: &str| -> Vec<&str> {
+            let found: Vec<_> = menu
+                .iter()
+                .filter_map(|e| match e {
+                    MenuEntry::Submenu { key, entries }
+                        if action::display_name(&app, key) == name =>
+                    {
+                        Some(entries)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(found.len() <= 1, "{name} shows twice");
+            found
+                .into_iter()
+                .flatten()
+                .filter_map(|e| match e {
+                    MenuEntry::Action(id) => Some(*id),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(within("Plugins").is_empty());
+        assert!(within("Blurs").contains(&"menu.effects.Merge.Test.Blur"));
+        assert!(within("Blurs").len() > 1);
+        assert_eq!(
+            within("Object Align"),
+            [
+                "menu.effects.Merge.Test.Center",
+                "menu.effects.Merge.Test.Left"
+            ]
+        );
+        assert_eq!(
+            menu.last(),
+            Some(&MenuEntry::Action("menu.effects.Merge.Test.Root"))
+        );
+        let curves = "menu.effects.Merge.Test.Curves";
+        assert!(!within("Color").contains(&curves));
+        let adjustments = merge_adjustments(&app, adjustment_entries(&app, vec![]), categories);
+        assert_eq!(adjustments.len(), ADJUSTMENTS.len() + 1);
+        assert!(adjustments.contains(&MenuEntry::Action(curves)));
+        for (id, path) in [
+            ("Merge.Test.Blur", vec!["Effects", "Blurs", "Merged Blur"]),
+            ("Merge.Test.Left", vec!["Effects", "Object Align", "Left"]),
+            ("Merge.Test.Root", vec!["Effects", "Merged Root"]),
+            ("Merge.Test.Curves", vec!["Adjustments", "Merged Curves"]),
+        ] {
+            let shown = effect_menu_path(&app, id, false);
+            assert_eq!(shown[0], path[0]);
+            assert_eq!(shown[1..], path[1..]);
+        }
     }
 
     /// README "Menu tree": registered plugins merge into the built-in menus (Extras aside).
@@ -1037,7 +1219,7 @@ mod tests {
         let app = AppWorkspace::default();
         let mut live = vec![];
         for (i, item) in ITEMS.iter().enumerate() {
-            walk(&entries(i, &app), item, &mut live);
+            walk(&entries(i, &app, false), item, &mut live);
         }
         for m in &pdn_core::effect::bb::manifest::MANIFEST {
             let (id, parent) = match m.category {
@@ -1069,7 +1251,7 @@ mod tests {
         const ID: &str = "menu.edit.fillSelectionContentAware";
         let app = AppWorkspace::default();
         let edit = ITEMS.iter().position(|i| *i == "menu.edit").unwrap();
-        let shown = entries(edit, &app);
+        let shown = entries(edit, &app, false);
         let at = shown
             .iter()
             .position(|e| *e == MenuEntry::Action("menu.edit.fillSelection"))
@@ -1092,7 +1274,7 @@ mod tests {
         let app = AppWorkspace::default();
         let index = ITEMS.iter().position(|i| *i == "menu.effects").unwrap();
         let object = |app: &AppWorkspace| {
-            entries(index, app)
+            entries(index, app, false)
                 .into_iter()
                 .find_map(|e| match e {
                     MenuEntry::Submenu {
@@ -1178,7 +1360,7 @@ mod tests {
         let rasterize = MenuEntry::Action(RASTERIZE_ACTION);
         let mut app = AppWorkspace::default();
         app.create_blank_document_in_new_workspace(8, 8, 96.0, true);
-        let shown = entries(layers, &app);
+        let shown = entries(layers, &app, false);
         assert_eq!(
             shown[shown.len() - 2..],
             [MenuEntry::Separator, rasterize.clone()]

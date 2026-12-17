@@ -689,7 +689,7 @@ internal static class PluginHost
                 jw.WriteString("id", t.FullName);
                 jw.WriteString("name", e.Name);
                 if (e.SubMenuName is { } sub) jw.WriteString("submenu", sub); else jw.WriteNull("submenu");
-                jw.WriteBoolean("adjustment", false);
+                jw.WriteBoolean("adjustment", IsAdjustment(t));
                 jw.WriteBoolean("configurable", configurable);
                 jw.WriteString("kind", t.IsSubclassOf(typeof(PropertyBasedEffect)) ? "propertyBased" : "classic");
                 jw.WriteBoolean("clipboard", ctx.ReadsClipboard);
@@ -727,7 +727,7 @@ internal static class PluginHost
                 jw.WriteString("id", t.FullName);
                 jw.WriteString("name", e.Name);
                 if (e.SubMenuName is { } sub) jw.WriteString("submenu", sub); else jw.WriteNull("submenu");
-                jw.WriteBoolean("adjustment", false);
+                jw.WriteBoolean("adjustment", IsAdjustment(t));
                 jw.WriteBoolean("configurable", configurable);
                 jw.WriteString("kind", "gpu");
                 jw.WriteBoolean("clipboard", ctx.ReadsClipboard);
@@ -751,6 +751,10 @@ internal static class PluginHost
         }
         return Encoding.UTF8.GetString(ms.ToArray());
     }
+
+    /// Whether an effect declares itself an adjustment ([EffectCategory]), which Paint.NET lists under Adjustments.
+    private static bool IsAdjustment(Type t) =>
+        Attribute.GetCustomAttribute(t, typeof(EffectCategoryAttribute)) is EffectCategoryAttribute { Category: EffectCategory.Adjustment };
 
     /// JSON: one effect's property schema (see docs/pdn-bridge.md "effect schema").
     public static string EffectSchema(PluginContext ctx, string effectId)

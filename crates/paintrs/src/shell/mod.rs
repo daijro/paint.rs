@@ -630,7 +630,9 @@ impl Shell {
         let mut pick = None;
         if let Some(open) = self.menus.open {
             let entries = match open {
-                OpenMenu::Main(i) => main_menu::entries(i, app),
+                OpenMenu::Main(i) => {
+                    main_menu::entries(i, app, settings.get_bool(main_menu::SEPARATE_PLUGINS))
+                }
                 OpenMenu::Help => settings_menu::help_entries(),
                 OpenMenu::ToolChooser => tool_chooser_entries(),
                 OpenMenu::DocumentContext { doc, .. } => {
