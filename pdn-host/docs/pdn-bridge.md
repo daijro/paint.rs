@@ -112,6 +112,7 @@ void     PdnFree(void* ptr);            // release any buffer/string the host re
 
 `PdnEnumerate` returns what the plugin provides. `kind` distinguishes the effect family;
 `gpu` effects are listed but `supported:false` until the GPU path lands (see seam below).
+`icon` is the effect's menu icon, a PNG in base64, or null when it has none (always null in the browser).
 
 ```json
 {
@@ -120,6 +121,7 @@ void     PdnFree(void* ptr);            // release any buffer/string the host re
       "id": "Mirror.MirrorEffect",
       "name": "Mirror",
       "submenu": "Distort",
+      "icon": null,
       "adjustment": false,
       "configurable": true,
       "kind": "propertyBased",
