@@ -876,6 +876,7 @@ impl CanvasPixels {
             viewport: [hw, hh],
             ui_scale: t.ui_scale / k as f64,
         };
+        let style = &CanvasStyle { block: k, ..*style };
         let target = match self.half.take() {
             Some(target) if (target.width, target.height, target.mode) == (hw, hh, style.mode) => {
                 target
@@ -1492,6 +1493,51 @@ mod tests {
             check.canvas.draft = false;
             assert!(check.frame(&mut app, 0) > 0);
             assert!(!check.canvas.drafted());
+        }
+    }
+
+    /// A zoom draft shows the checkerboard the settled view shows, at every display scale: its
+    /// squares do not jump in size while the view zooms.
+    #[test]
+    fn zoom_drafts_keep_the_checkerboard() {
+        for ppp in [1.0, 1.25, 1.7, 2.0, 3.0] {
+            for (budget, k) in [(None, 2), (Some(54 * 40), 3), (Some(1), 4)] {
+                let mut app = crate::testing::fresh_doc(300, 200, None);
+                let ws = app.active_ws_mut().unwrap();
+                let layer = ws.document.layers.get_at_mut(0).unwrap();
+                layer.surface.data_mut().fill(0);
+                ws.invalidate(None);
+                (ws.view.view_width, ws.view.view_height) = (160.0 / ppp, 120.0 / ppp);
+                ws.view.ppp = ppp;
+                ws.view.center_view();
+                let mut check = Check::new(RenderMode::Hardware);
+                check.frame(&mut app, 0);
+                (check.canvas.draft, check.canvas.draft_pixels) = (true, budget);
+                app.active_ws_mut().unwrap().view.zoom = 1.3;
+                let ws = app.active_ws().unwrap();
+                let t = ws.view.view_transform();
+                assert_eq!(t.viewport, [160, 120]);
+                let (style, out) = (check.style, &mut check.out);
+                let up = check
+                    .canvas
+                    .render(ws, &t, &style, 0, || &mut out[..], |p| p);
+                assert_eq!(up, Upload::Half);
+                let ([hw, hh], shown, small) = check.canvas.half_shown().unwrap();
+                assert_eq!(shown, k);
+                let small = small.to_vec();
+                check.canvas.draft = false;
+                check.frame(&mut app, 0);
+                // Each draft pixel against the settled one at its block's corner.
+                for (y, x) in (0..hh).flat_map(|y| (0..hw).map(move |x| (y, x))) {
+                    let settled = check.out[(y * k * 160 + x * k) as usize];
+                    assert_eq!(
+                        small[(y * hw + x) as usize],
+                        settled,
+                        "{ppp} {k}: ({x}, {y})"
+                    );
+                }
+                assert!(small.iter().any(|p| *p != small[0]));
+            }
         }
     }
 
