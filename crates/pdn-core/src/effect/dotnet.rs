@@ -914,40 +914,45 @@ mod native {
         // Register the plugin's FileTypes so its formats open/save through io::codecs.
         crate::io::plugins::register_from(&plugin, &parsed);
 
-        let mut reg = registry().write().unwrap();
-        let mut nm = names().write().unwrap();
-        let mut keys = Vec::new();
+        // Every schema first: a plug-in builds its settings for it, and the menus read the registry meanwhile.
+        let mut effects = Vec::new();
         for eff in parsed
             .get("effects")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
         {
-            if let Some((id, name, mut def, choice_keys)) = register(eff, |id| {
+            let registered = register(eff, |id| {
                 plugin.effect_schema(id).map_err(|e| e.to_string())
-            })? {
-                let tag = plugin_path
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy();
-                let key = unique_key(id, &tag, |k| {
-                    reg.get(k).is_some_and(|e| e.path != plugin_path)
-                });
-                def.id = key;
-                nm.insert(key, name);
-                super::remember_menu(key, name, eff.get("submenu").and_then(Value::as_str));
-                keys.push(key);
-                reg.insert(
-                    key,
-                    Entry {
-                        def,
-                        dotnet_id: id,
-                        choice_keys,
-                        plugin: plugin.clone(),
-                        path: plugin_path.to_path_buf(),
-                    },
-                );
-            }
+            })?;
+            effects.extend(registered.map(|r| (eff, r)));
+        }
+
+        let mut reg = registry().write().unwrap();
+        let mut nm = names().write().unwrap();
+        let mut keys = Vec::new();
+        for (eff, (id, name, mut def, choice_keys)) in effects {
+            let tag = plugin_path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy();
+            let key = unique_key(id, &tag, |k| {
+                reg.get(k).is_some_and(|e| e.path != plugin_path)
+            });
+            def.id = key;
+            nm.insert(key, name);
+            super::remember_menu(key, name, eff.get("submenu").and_then(Value::as_str));
+            keys.push(key);
+            reg.insert(
+                key,
+                Entry {
+                    def,
+                    dotnet_id: id,
+                    choice_keys,
+                    plugin: plugin.clone(),
+                    path: plugin_path.to_path_buf(),
+                },
+            );
         }
         let file = plugin_path
             .file_name()
