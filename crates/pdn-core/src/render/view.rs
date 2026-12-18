@@ -79,6 +79,9 @@ pub struct CanvasStyle {
     /// A pan or zoom in progress (`CanvasPixels::render`'s draft): LinearMultisample4x drops to
     /// one Linear tap. The settled view is drawn without it.
     pub draft: bool,
+    /// Device px a target pixel stands for, each way: 1, or k in a zoom draft at 1/k resolution
+    /// (whose `ViewTransform` is the view's over k). The checkerboard's squares keep their size.
+    pub block: u32,
 }
 
 impl CanvasStyle {
@@ -105,6 +108,7 @@ impl CanvasStyle {
             checker_brightness,
             mode,
             draft: false,
+            block: 1,
         }
     }
 }
@@ -397,7 +401,7 @@ pub fn render_empty_in(
 ) {
     let bounds = t.image_pixel_bounds(w, h);
     let bg = Background::new(target, bounds, style, t.ui_scale);
-    let checker = Checker::new(target, bounds, style.checker_brightness, t.ui_scale);
+    let checker = Checker::new(target, bounds, style, t.ui_scale);
     paint_view::<Mip>(target, None, &bg, &checker, None);
 }
 
@@ -445,7 +449,7 @@ fn render_view_with(
     let (w, h) = (composite.width(), composite.height());
     let bounds = t.image_pixel_bounds(w, h);
     let bg = Background::new(target, bounds, style, t.ui_scale);
-    let mut checker = Checker::new(target, bounds, style.checker_brightness, t.ui_scale);
+    let mut checker = Checker::new(target, bounds, style, t.ui_scale);
     if inverted {
         (checker.light, checker.dark) = (checker.dark, checker.light);
     }
@@ -637,33 +641,41 @@ impl Background {
 /// viewport origin.
 struct Checker {
     area: IntRect,
+    /// The squares' side, device px.
     side: i32,
+    /// `CanvasStyle::block`.
+    block: i32,
     light: [f32; 4],
     dark: [f32; 4],
 }
 
 impl Checker {
-    fn new(target: &DisplayTarget, b: IntRect, brightness: f32, u: f64) -> Self {
-        let (light, dark) = checker_colors(brightness);
+    fn new(target: &DisplayTarget, b: IntRect, style: &CanvasStyle, u: f64) -> Self {
+        let (light, dark) = checker_colors(style.checker_brightness);
+        let block = style.block.max(1);
         let [light, dark] =
             [light, dark].map(|g| store(target.mode, target.to_space([g, g, g, 255])));
         Checker {
             area: clip(target, b.x, b.y, b.right(), b.bottom()),
-            side: checker_square(u, true) as i32,
+            // From the view's own UI scale: a draft's is below 1 on most displays, where the
+            // squares stop shrinking.
+            side: checker_square(u * block as f64, true) as i32,
+            block: block as i32,
             light,
             dark,
         }
     }
 
     fn paint(&self, part: IntRect, y0: i32, tw: usize, band: &mut [[f32; 4]]) {
-        let (a, side) = (self.area.intersect(&part), self.side);
+        let (a, side, block) = (self.area.intersect(&part), self.side, self.block);
         for y in a.y..a.bottom() {
             let row = band_row(band, y0, tw, y);
             let mut x = a.x;
             while x < a.right() {
                 // The run to the next square edge.
-                let end = ((x.div_euclid(side) + 1) * side).min(a.right());
-                let v = if checker_is_light(x, y, side as u32) {
+                let edge = ((x * block).div_euclid(side) + 1) * side;
+                let end = (edge + block - 1).div_euclid(block).min(a.right());
+                let v = if checker_is_light(x * block, y * block, side as u32) {
                     self.light
                 } else {
                     self.dark
