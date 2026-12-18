@@ -378,6 +378,9 @@ enum Event {
     Done,
     /// The store refused a file (the browser's storage full, say), which is then not installed.
     NotStored(String, String),
+    /// The desktop host (re)loaded the installed plug-ins: the ones that did not load, and why.
+    #[cfg(not(target_arch = "wasm32"))]
+    Reloaded(Vec<(String, String)>),
     /// The browser host booted and (re)loaded the installed plug-ins: the runtime download size
     /// (MiB) and any per-plug-in load errors.
     #[cfg(target_arch = "wasm32")]
@@ -581,6 +584,11 @@ impl PluginManager {
                     }
                     self.status = format!("{file} was not installed: {e}");
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                Ok(Event::Reloaded(failed)) => {
+                    self.failed = failed;
+                    self.loaded();
+                }
                 #[cfg(target_arch = "wasm32")]
                 Ok(Event::Installed {
                     runtime_mib,
@@ -636,38 +644,43 @@ impl PluginManager {
         let dlls: Vec<String> = self.items.iter().filter(|f| is_dll(f)).cloned().collect();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.failed.clear();
             let (Some(dir), false) = (
                 self.store.folder().map(|d| d.to_path_buf()),
                 dlls.is_empty(),
             ) else {
+                self.failed.clear();
                 pdn_core::effect::dotnet::unload_all();
                 self.loaded();
                 return;
             };
-            // Without the host no plug-in loads: each is listed with why.
-            let host = bridge_dir()
-                .ok_or_else(|| {
-                    "the .NET plug-in host (pdn/PdnBridge.dll) was not found".to_string()
-                })
-                .and_then(|bdir| {
-                    pdn_core::effect::dotnet::init(&bdir)
-                        .map_err(|e| format!("the .NET plug-in host failed to start: {e}"))
-                });
-            pdn_core::effect::dotnet::unload_all();
-            for file in dlls {
-                let loaded = host
-                    .clone()
-                    .and_then(|()| pdn_core::effect::dotnet::load(&dir.join(&file)));
-                match loaded {
-                    Ok(skipped) if skipped.is_empty() => {}
-                    Ok(skipped) => self
-                        .failed
-                        .push((file, pdn_core::effect::dotnet::partly(&skipped))),
-                    Err(e) => self.failed.push((file, e)),
+            // Off the UI thread: starting .NET and loading a folder of plug-ins takes seconds, and the window opens
+            // meanwhile. Each plug-in's effects join the menus as it loads.
+            self.pending.push_back(super::native::background(move || {
+                // Without the host no plug-in loads: each is listed with why.
+                let host = bridge_dir()
+                    .ok_or_else(|| {
+                        "the .NET plug-in host (pdn/PdnBridge.dll) was not found".to_string()
+                    })
+                    .and_then(|bdir| {
+                        pdn_core::effect::dotnet::init(&bdir)
+                            .map_err(|e| format!("the .NET plug-in host failed to start: {e}"))
+                    });
+                pdn_core::effect::dotnet::unload_all();
+                let mut failed = vec![];
+                for file in dlls {
+                    let loaded = host
+                        .clone()
+                        .and_then(|()| pdn_core::effect::dotnet::load(&dir.join(&file)));
+                    match loaded {
+                        Ok(skipped) if skipped.is_empty() => {}
+                        Ok(skipped) => {
+                            failed.push((file, pdn_core::effect::dotnet::partly(&skipped)))
+                        }
+                        Err(e) => failed.push((file, e)),
+                    }
                 }
-            }
-            self.loaded();
+                Ok(Event::Reloaded(failed))
+            }));
         }
         // The web host boots the .NET runtime lazily and loads from bytes, both asynchronous, so
         // the work is a queued future: read the installed plug-ins, boot, (re)load, register.
