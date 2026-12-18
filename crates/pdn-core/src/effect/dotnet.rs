@@ -12,7 +12,46 @@ use serde_json::Value;
 
 /// The Effects submenu key installed plugins land under.
 pub const CATEGORY: &str = "plugins";
+/// The icon of a plug-in that brings none.
 pub const ICON: &str = "blank_icon.svg";
+
+/// PNG files by name.
+type Icons = std::collections::HashMap<&'static str, std::sync::Arc<[u8]>>;
+
+/// The plug-ins' own menu icons, PNG files by the names [`own_icon`] gives them.
+static ICONS: std::sync::LazyLock<std::sync::RwLock<Icons>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Keeps the icon an `enumerate` entry carries (`"icon"`, a PNG in base64) and names it by its content, so plug-ins
+/// that share one share its name. [`ICON`] when the entry has none.
+fn own_icon(eff: &Value) -> &'static str {
+    use base64::Engine as _;
+    use std::hash::{Hash as _, Hasher as _};
+    let Some(png) = eff
+        .get("icon")
+        .and_then(Value::as_str)
+        .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+        .filter(|png| png.starts_with(b"\x89PNG"))
+    else {
+        return ICON;
+    };
+    let mut hash = std::hash::DefaultHasher::new();
+    png.hash(&mut hash);
+    let name = format!("plugin_icon_{:016x}.png", hash.finish());
+    let mut icons = ICONS.write().unwrap_or_else(|e| e.into_inner());
+    if let Some((&name, _)) = icons.get_key_value(name.as_str()) {
+        return name;
+    }
+    let name = leak(&name);
+    icons.insert(name, png.into());
+    name
+}
+
+/// The PNG file of a plug-in's own icon, by the name its effect's `icon` has.
+pub fn icon_png(name: &str) -> Option<std::sync::Arc<[u8]>> {
+    let icons = ICONS.read().unwrap_or_else(|e| e.into_inner());
+    icons.get(name).cloned()
+}
 
 fn leak(s: &str) -> &'static str {
     Box::leak(s.to_string().into_boxed_str())
@@ -50,11 +89,21 @@ fn menu_action(
 /// Gives registered effect `id`, named `name`, its menu action, and the submenu it declares its own: one per name,
 /// whatever its case, as Paint.NET merges them. With none it sits directly under Effects ▸ Plugins.
 pub fn remember_menu(id: &'static str, name: &'static str, submenu: Option<&str>) {
+    remember_menu_with_icon(id, name, submenu, ICON);
+}
+
+/// [`remember_menu`] for an effect with its own `icon`.
+fn remember_menu_with_icon(
+    id: &'static str,
+    name: &'static str,
+    submenu: Option<&str>,
+    icon: &'static str,
+) {
     let mut menu = MENU.write().unwrap_or_else(|e| e.into_inner());
     let action = format!("menu.effects.{id}");
     menu.actions
         .entry(action.clone())
-        .or_insert_with(|| menu_action(action, name, "Effects", Some(ICON)));
+        .or_insert_with(|| menu_action(action, name, "Effects", Some(icon)));
     match submenu.map(str::trim).filter(|s| !s.is_empty()) {
         Some(sub) => {
             let key = format!("effects.plugins.{}.submenu", sub.to_lowercase());
@@ -592,7 +641,7 @@ fn register(
     let reads_clipboard = eff.get("clipboard").and_then(Value::as_bool) == Some(true);
     let def = EffectDef {
         id,
-        icon: ICON,
+        icon: own_icon(eff),
         category: crate::effect::Category::Effect(CATEGORY),
         controls,
         kind: crate::effect::EffectKind::Plugin,
@@ -935,7 +984,12 @@ mod native {
                 });
                 def.id = key;
                 nm.insert(key, name);
-                super::remember_menu(key, name, eff.get("submenu").and_then(Value::as_str));
+                super::remember_menu_with_icon(
+                    key,
+                    name,
+                    eff.get("submenu").and_then(Value::as_str),
+                    def.icon,
+                );
                 keys.push(key);
                 reg.insert(
                     key,
@@ -1681,7 +1735,12 @@ mod web {
                 });
                 def.id = key;
                 NAMES.with(|n| n.borrow_mut().insert(key, name));
-                super::remember_menu(key, name, eff.get("submenu").and_then(Value::as_str));
+                super::remember_menu_with_icon(
+                    key,
+                    name,
+                    eff.get("submenu").and_then(Value::as_str),
+                    def.icon,
+                );
                 keys.push(key);
                 REGISTRY.with(|r| {
                     r.borrow_mut().insert(
@@ -2460,6 +2519,28 @@ mod tests {
         };
         assert_eq!(reads(true), Some(true));
         assert_eq!(reads(false), None);
+    }
+
+    /// An effect has the icon its plug-in brings, and the blank one when that is missing or no PNG.
+    #[test]
+    fn plugins_bring_their_icons() {
+        let icon = |icon: Value| {
+            let eff =
+                serde_json::json!({"id": "A.Icon", "name": "I", "supported": true, "icon": icon});
+            let (_, _, def, _) = register(&eff, |_| Ok(String::new())).unwrap().unwrap();
+            def.icon
+        };
+        // "\x89PNG\r\n\x1a\n", the PNG signature.
+        let own = icon("iVBORw0KGgo=".into());
+        assert_eq!(icon_png(own).as_deref(), Some(&b"\x89PNG\r\n\x1a\n"[..]));
+        assert_eq!(
+            icon("iVBORw0KGgo=".into()),
+            own,
+            "the same picture keeps its name"
+        );
+        assert_eq!(icon(Value::Null), ICON);
+        assert_eq!(icon("bm90IGEgcG5n".into()), ICON);
+        assert!(icon_png(ICON).is_none());
     }
 
     /// When part of the image is selected the render carries the selection's outline, each polygon flat;

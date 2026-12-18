@@ -689,6 +689,7 @@ internal static class PluginHost
                 jw.WriteString("id", t.FullName);
                 jw.WriteString("name", e.Name);
                 if (e.SubMenuName is { } sub) jw.WriteString("submenu", sub); else jw.WriteNull("submenu");
+                if (IconPng(e.Image) is { } icon) jw.WriteString("icon", icon); else jw.WriteNull("icon");
                 jw.WriteBoolean("adjustment", false);
                 jw.WriteBoolean("configurable", configurable);
                 jw.WriteString("kind", t.IsSubclassOf(typeof(PropertyBasedEffect)) ? "propertyBased" : "classic");
@@ -727,6 +728,7 @@ internal static class PluginHost
                 jw.WriteString("id", t.FullName);
                 jw.WriteString("name", e.Name);
                 if (e.SubMenuName is { } sub) jw.WriteString("submenu", sub); else jw.WriteNull("submenu");
+                if (IconPng(e.Image) is { } icon) jw.WriteString("icon", icon); else jw.WriteNull("icon");
                 jw.WriteBoolean("adjustment", false);
                 jw.WriteBoolean("configurable", configurable);
                 jw.WriteString("kind", "gpu");
@@ -750,6 +752,21 @@ internal static class PluginHost
             jw.WriteEndObject();
         }
         return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    /// An effect's menu icon as a PNG in base64, or null when it has none, it is no icon (over 256 pixels a side), or it
+    /// cannot be written. Not in the browser yet, whose System.Drawing is paint.rs's own.
+    private static string? IconPng(System.Drawing.Image? image)
+    {
+        if (image is null || OperatingSystem.IsBrowser()) return null;
+        try
+        {
+            if (image.Width > 256 || image.Height > 256) return null;
+            using var png = new MemoryStream();
+            image.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+            return Convert.ToBase64String(png.ToArray());
+        }
+        catch (Exception) { return null; }
     }
 
     /// JSON: one effect's property schema (see docs/pdn-bridge.md "effect schema").

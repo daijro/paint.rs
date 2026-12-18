@@ -403,6 +403,10 @@ impl Assets {
         if let Some(bytes) = override_bytes {
             return image::load_from_memory(&bytes).ok().map(|i| i.to_rgba8());
         }
+        // A Paint.NET plug-in's own icon.
+        if let Some(png) = pdn_core::effect::dotnet::icon_png(name) {
+            return image::load_from_memory(&png).ok().map(|i| i.to_rgba8());
+        }
         match Self::icon_source(ctx, name) {
             IconSource::UserPack => Self::user_render_file(ctx, name)
                 .and_then(|bytes| image::load_from_memory(&bytes).ok().map(|i| i.to_rgba8())),
