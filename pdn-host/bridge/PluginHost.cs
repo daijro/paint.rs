@@ -1462,7 +1462,9 @@ internal static class PluginHost
             for (int i = 0; i < rects.Length; i++)
             {
                 if (cancelled()) throw new OperationCanceledException();
-                effect.Render(token, dstArgs, srcArgs, rects, i, 1);
+                // Each strip in an array of its own: a plug-in may read the first rectangle whatever its start index
+                // (Vandermotten's Object Align does when the call has one), which would render the top strip each time.
+                effect.Render(token, dstArgs, srcArgs, [rects[i]], 0, 1);
             }
         }
         // GDI+ drawing through a RenderArgs.Graphics lands in a private libgdiplus bitmap; copy it
@@ -1517,7 +1519,7 @@ internal static class PluginHost
                 return 0;
             }
             int end = Math.Min(next + Math.Max(1, n), rects.Length);
-            for (; next < end; next++) effect.Render(token, dstArgs, srcArgs, rects, next, 1);
+            for (; next < end; next++) effect.Render(token, dstArgs, srcArgs, [rects[next]], 0, 1);
             return rects.Length - next;
         }
 
@@ -1525,7 +1527,7 @@ internal static class PluginHost
         public byte[] Finish()
         {
             if (whole is not null) return result ??= whole();
-            for (; next < rects.Length; next++) effect.Render(token, dstArgs, srcArgs, rects, next, 1);
+            for (; next < rects.Length; next++) effect.Render(token, dstArgs, srcArgs, [rects[next]], 0, 1);
             RenderArgs.FlushPending();
             var buf = new byte[width * height * 4];
             StoreSurface(dstArgs.Surface, buf, width, height);
