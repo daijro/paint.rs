@@ -1031,7 +1031,11 @@ mod tests {
             })
         }
         let effects = ITEMS.iter().position(|i| *i == "menu.effects").unwrap();
-        assert!(distort_has_it(&entries(effects, &AppWorkspace::default())));
+        assert!(distort_has_it(&entries(
+            effects,
+            &AppWorkspace::default(),
+            false
+        )));
     }
 
     /// Four clicks on the preview, in any order, make the plane at the clicked document points,

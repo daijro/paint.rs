@@ -738,11 +738,11 @@ mod tests {
                 ])]
             };
             assert_eq!(
-                row_lines(&app, &m, "org.photocraft.example.invert.wasm", &[]),
+                row_lines(&app, &m, "org.photocraft.example.invert.wasm", &[], true),
                 path("Invert (WebAssembly)")
             );
             assert_eq!(
-                row_lines(&app, &m, "Film-01.cube", &[]),
+                row_lines(&app, &m, "Film-01.cube", &[], true),
                 path("Test Look...")
             );
             let menu = crate::shell::main_menu::effect_entries(
@@ -870,7 +870,7 @@ mod tests {
         let app = pdn_core::app::AppWorkspace::default();
         let path = |p: &[&str]| Line::Path(p.iter().map(|s| s.to_string()).collect());
         assert_eq!(
-            row_lines(&app, &manager, "Swirl.dll", &[]),
+            row_lines(&app, &manager, "Swirl.dll", &[], true),
             [
                 path(&["Effects", "Plugins", "Distort", "Swirl"]),
                 Line::Text("Open and Save: .xyz (XYZ)".into()),
@@ -878,7 +878,7 @@ mod tests {
         );
         let text = |s: &str| Line::Text(s.into());
         assert_eq!(
-            row_lines(&app, &manager, "Overlap.dll", &[]),
+            row_lines(&app, &manager, "Overlap.dll", &[], true),
             [
                 text(".psd, .psb use paint.rs's own reader and writer, not PS's."),
                 text("Open: .qq (QQ)"),
@@ -889,7 +889,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            row_lines(&app, &manager, "Helper.dll", &[]),
+            row_lines(&app, &manager, "Helper.dll", &[], true),
             [Line::Text(
                 "Loaded, but it adds no effects or file formats.".into()
             )]
@@ -899,7 +899,7 @@ mod tests {
             "it needs a newer Paint.NET".to_string(),
         )];
         assert_eq!(
-            row_lines(&app, &manager, "Bad.dll", &failed),
+            row_lines(&app, &manager, "Bad.dll", &failed, true),
             [Line::Text(
                 "Did not load: it needs a newer Paint.NET".into()
             )]
@@ -910,18 +910,18 @@ mod tests {
             "Some of its effects did not load. Twirl: dialog".to_string(),
         )];
         assert_eq!(
-            row_lines(&app, &manager, "Swirl.dll", &partly),
+            row_lines(&app, &manager, "Swirl.dll", &partly, true),
             [
                 path(&["Effects", "Plugins", "Distort", "Swirl"]),
                 Line::Text("Open and Save: .xyz (XYZ)".into()),
                 text("Some of its effects did not load. Twirl: dialog"),
             ]
         );
-        assert!(row_lines(&app, &manager, "Swirl.dlc", &[]).is_empty());
+        assert!(row_lines(&app, &manager, "Swirl.dlc", &[], true).is_empty());
         // The new manager is still loading its store: a plug-in the host has not answered for says so.
         assert!(manager.busy());
         assert_eq!(
-            row_lines(&app, &manager, "Pending.dll", &[]),
+            row_lines(&app, &manager, "Pending.dll", &[], true),
             [Line::Text("Loading…".into())]
         );
     }
@@ -948,7 +948,7 @@ mod tests {
         load_permissions(&prefs);
         let manager = PluginManager::new(PluginStore::memory());
         let app = pdn_core::app::AppWorkspace::default();
-        let lines = row_lines(&app, &manager, "Remembered.dll", &[]);
+        let lines = row_lines(&app, &manager, "Remembered.dll", &[], true);
         assert_eq!(lines.last(), Some(&Line::Grant(request.grant.clone())));
         assert_eq!(request.grant.wants(), "run notepad.exe");
         permission::with(|p| p.revoke("Remembered.dll", &request.grant));

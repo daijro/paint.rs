@@ -35,8 +35,9 @@ pub(crate) fn row_lines(
     manager: &crate::platform::plugins::PluginManager,
     file: &str,
     failed: &[(String, String)],
+    separate: bool,
 ) -> Vec<Line> {
-    let mut lines = what_it_added(app, manager, file, failed);
+    let mut lines = what_it_added(app, manager, file, failed, separate);
     // What the user always allows it, each revocable.
     let grants = pdn_core::effect::permission::with(|p| p.always_of(file));
     lines.extend(grants.into_iter().map(Line::Grant));
@@ -49,6 +50,7 @@ fn what_it_added(
     manager: &crate::platform::plugins::PluginManager,
     file: &str,
     failed: &[(String, String)],
+    separate: bool,
 ) -> Vec<Line> {
     // One that loaded only in part lists what it added, then why the rest did not load.
     let reason = failed.iter().find(|(f, _)| f == file).map(|(_, r)| r);
@@ -61,7 +63,7 @@ fn what_it_added(
     }
     if let Some(id) = manager.effect_of(file) {
         return vec![Line::Path(crate::shell::main_menu::effect_menu_path(
-            app, id,
+            app, id, separate,
         ))];
     }
     let Some(provided) = added.or_else(|| pdn_core::effect::dotnet::provided(file)) else {
@@ -79,7 +81,7 @@ fn what_it_added(
     let mut lines: Vec<Line> = provided
         .effects
         .iter()
-        .map(|id| Line::Path(crate::shell::main_menu::effect_menu_path(app, id)))
+        .map(|id| Line::Path(crate::shell::main_menu::effect_menu_path(app, id, separate)))
         .collect();
     for (name, open, save) in &provided.file_types {
         let list = |exts: &[String]| exts.join(", ");
@@ -190,8 +192,8 @@ pub fn show(e: &mut EntryUi) {
     paragraph(
         e,
         "Install Paint.NET plug-ins (.dll), PhotoCraft filters (.wasm), LightCraft looks (.cube, .3dl) and \
-         develop presets (.xmp), or a .zip of them. Effects and adjustments appear in the Effects menu's \
-         Plugins submenu, and FileType plug-ins add formats to Open and Save. Filters, looks and presets run \
+         develop presets (.xmp), or a .zip of them. Effects and adjustments join the \
+         Effects and Adjustments menus, and FileType plug-ins add formats to Open and Save. Filters, looks and presets run \
          sandboxed: they cannot reach your files, the network or other apps. A plug-in that cannot load is \
          listed below with the reason.",
         soft,
@@ -210,6 +212,12 @@ pub fn show(e: &mut EntryUi) {
     let install = Rect::from_min_size(Pos2::new(e.rect.min.x, e.y), Vec2::new(112., 27.));
     let install = action(e, "Install…", "Install plug-ins…", install, ready && !busy).0;
     e.y += 27. + 10.;
+    let separate = e.add_checkbox(
+        crate::shell::main_menu::SEPARATE_PLUGINS,
+        "Keep plug-in effects in a Plugins submenu of their own",
+        crate::theme::SETTINGS_CHECKBOX_ROWS.0,
+    );
+    e.y += 6.;
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(folder) = folder {
         paragraph(e, &format!("Folder: {folder}"), soft);
@@ -257,7 +265,7 @@ pub fn show(e: &mut EntryUi) {
         let lines: Vec<Vec<Line>> = match e.cx.asset_library.as_deref() {
             Some(library) => items
                 .iter()
-                .map(|f| row_lines(e.cx.app, &library.plugins, f, &failed))
+                .map(|f| row_lines(e.cx.app, &library.plugins, f, &failed, separate))
                 .collect(),
             None => vec![vec![]; items.len()],
         };

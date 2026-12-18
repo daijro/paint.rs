@@ -4,11 +4,12 @@ paint.rs runs two kinds of plug-ins:
 
 - **Paint.NET plug-ins**: the same `.dll` files that extend Paint.NET on Windows. They run on an
   embedded .NET runtime against paint.rs's own replacement for Paint.NET's plug-in API, so a plug-in
-  sees paint.rs's image as it would see Paint.NET's. Effects and adjustments appear under
-  **Effects ▸ Plugins**, in the submenu a plug-in names for them (Effects ▸ Plugins ▸ Artistic ▸ …) or directly
-  there when it names none, and FileType plug-ins add formats to **Open** and **Save**.
+  sees paint.rs's image as it would see Paint.NET's. Effects appear under
+  **Effects**, in the submenu a plug-in names for them (Effects ▸ Artistic ▸ …) or directly there when it names
+  none, and adjustments under **Adjustments**, as in Paint.NET. **Settings ▸ Plugins** can keep them all in
+  **Effects ▸ Plugins** instead. FileType plug-ins add formats to **Open** and **Save**.
 - **WebAssembly plug-ins**: PhotoCraft filters (`.wasm`), LightCraft looks (`.cube`, `.3dl`) and
-  Camera Raw develop presets (`.xmp`). They appear under **Effects ▸ Plugins** too, marked with a
+  Camera Raw develop presets (`.xmp`). They appear under **Effects** too, marked with a
   puzzle piece. See [WebAssembly plug-ins](#webassembly-plug-ins).
 
 ## Installing and removing
@@ -295,7 +296,7 @@ first, so copying a large buffer to scratch can overwrite its own statics. paint
 module's initial memory with one `pc_alloc` call before anything else, which keeps those plug-ins
 working, but starting at `__heap_base` (or using a real allocator) is correct in any host.
 
-Drop the `.wasm` on paint.rs to install it, and choose **Effects ▸ Plugins ▸ Warm Tint**.
+Drop the `.wasm` on paint.rs to install it, and choose **Effects ▸ Warm Tint**.
 
 ## Permissions
 

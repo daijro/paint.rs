@@ -138,7 +138,7 @@ void     PdnFree(void* ptr);            // release any buffer/string the host re
 - `id` — the plugin's full .NET type name; stable, used as the paint.rs effect id (`find`,
   the menu action `menu.effects.<id>`, the remembered token).
 - `name`, `submenu` — the effect's display name and `SubMenuName` (null → Effects ▸ Plugins
-  root). `adjustment: true` places it under Adjustments.
+  root). `adjustment: true` places it under Adjustments (unless plug-ins keep a submenu of their own).
 - `configurable` — true when the effect exposes a non-empty `PropertyCollection`, or has its own
   settings window (below).
 - `clipboard` — true when the plug-in refers to a clipboard (Windows Forms' `Clipboard` or Paint.NET's

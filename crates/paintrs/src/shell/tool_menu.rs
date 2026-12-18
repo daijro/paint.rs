@@ -1416,7 +1416,7 @@ mod tests {
         }
         let all = |app: &AppWorkspace| {
             let mut out = vec![];
-            (0..ITEMS.len()).for_each(|i| flat(entries(i, app), &mut out));
+            (0..ITEMS.len()).for_each(|i| flat(entries(i, app, false), &mut out));
             out
         };
         let mut want: Vec<String> = MANIFEST
